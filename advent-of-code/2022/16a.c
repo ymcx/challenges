@@ -3,108 +3,62 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_VALVES 128
-#define MAX_CONNECTIONS 16
-#define INF 1000000
+int get_valve(char *valve) { return (valve[0] - 'A') * 26 + (valve[1] - 'A'); }
 
-typedef struct {
-  int flow;
-  int connections[MAX_CONNECTIONS];
-  int connectionsSize;
-} Valve;
-
-static int name_id(const char *name) {
-  return (name[0] - 'A') * 26 + (name[1] - 'A');
-}
-
-static int get_valves(Valve *valves, int *valvesSize) {
-  static int nameToIndex[26 * 26];
+void parse(int *size, int *start, int connections[64][8], int flows[64]) {
   char line[1024];
-  int rawConnections[MAX_VALVES][MAX_CONNECTIONS];
-  int rawConnectionsSize[MAX_VALVES];
-  int count = 0;
+  int vtoi[get_valve("ZZ")];
 
-  for (int i = 0; i < 26 * 26; ++i) {
-    nameToIndex[i] = -1;
-  }
-
-  while (fgets(line, sizeof(line), stdin) != NULL) {
-    char name[4];
-    int flow;
-
-    if (sscanf(line, "Valve %3s has flow rate=%d", name, &flow) != 2) {
-      continue;
+  int i = 0;
+  while (fgets(line, sizeof(line), stdin)) {
+    int valve = get_valve(line + 6);
+    vtoi[valve] = i;
+    if (valve == get_valve("AA")) {
+      *start = i;
     }
 
-    nameToIndex[name_id(name)] = count;
-    valves[count].flow = flow;
-    rawConnectionsSize[count] = 0;
+    int flow = atoi(line + 23);
+    flows[i] = flow;
 
-    char *cursor = strchr(line, ';');
-    if (cursor != NULL) {
-      cursor = strstr(cursor, "valve");
-      if (cursor != NULL) {
-        cursor += 5;
-        if (*cursor == 's') {
-          ++cursor;
-        }
-
-        while (*cursor != '\0') {
-          while (*cursor == ' ') {
-            ++cursor;
-          }
-          if (cursor[0] < 'A' || cursor[0] > 'Z' || cursor[1] < 'A' ||
-              cursor[1] > 'Z') {
-            break;
-          }
-
-          rawConnections[count][rawConnectionsSize[count]++] = name_id(cursor);
-          cursor += 2;
-
-          if (*cursor == ',') {
-            ++cursor;
-          } else {
-            break;
-          }
-        }
-      }
+    int j = 0;
+    int k_start = 48 + (line[48] == ' ') + (line[49] == ' ') * 2;
+    for (int k = k_start; k < strlen(line); k += 4) {
+      connections[i][j++] = get_valve(line + k);
     }
+    connections[i][j] = -1;
 
-    ++count;
+    ++i;
   }
 
-  for (int i = 0; i < count; ++i) {
-    valves[i].connectionsSize = rawConnectionsSize[i];
-    for (int j = 0; j < rawConnectionsSize[i]; ++j) {
-      valves[i].connections[j] = nameToIndex[rawConnections[i][j]];
+  for (int j = 0; j < i; ++j) {
+    for (int k = 0; connections[j][k] != -1; ++k) {
+      connections[j][k] = vtoi[connections[j][k]];
     }
   }
 
-  *valvesSize = count;
-  return nameToIndex[name_id("AA")];
+  *size = i;
 }
 
-static void floyd_warshall(int valvesSize, int dist[MAX_VALVES][MAX_VALVES],
-                           Valve *valves) {
-  for (int i = 0; i < valvesSize; ++i) {
-    for (int j = 0; j < valvesSize; ++j) {
-      dist[i][j] = i == j ? 0 : INF;
+void floyd_warshall(int size, int dist[64][64], int connections[64][8]) {
+  for (int i = 0; i < size; ++i) {
+    for (int j = 0; j < size; ++j) {
+      dist[i][j] = i == j ? 0 : 1000;
     }
   }
 
-  for (int i = 0; i < valvesSize; ++i) {
-    for (int j = 0; j < valves[i].connectionsSize; ++j) {
-      int c = valves[i].connections[j];
+  for (int i = 0; i < size; ++i) {
+    for (int j = 0; connections[i][j] != -1; ++j) {
+      int c = connections[i][j];
       dist[i][c] = 1;
       dist[c][i] = 1;
     }
   }
 
-  for (int k = 0; k < valvesSize; ++k) {
-    for (int i = 0; i < valvesSize; ++i) {
-      for (int j = 0; j < valvesSize; ++j) {
-        if (dist[i][k] + dist[k][j] < dist[i][j]) {
-          dist[i][j] = dist[i][k] + dist[k][j];
+  for (int i = 0; i < size; ++i) {
+    for (int j = 0; j < size; ++j) {
+      for (int k = 0; k < size; ++k) {
+        if (dist[j][i] + dist[i][k] < dist[j][k]) {
+          dist[j][k] = dist[j][i] + dist[i][k];
         }
       }
     }
@@ -115,15 +69,15 @@ typedef struct {
   int positionCount;
   int relevantCount;
   int maskCount;
-  int positionValve[MAX_CONNECTIONS + 1];
-  int relevantValve[MAX_CONNECTIONS];
-  int relevantFlow[MAX_CONNECTIONS];
-  int relevantPosition[MAX_CONNECTIONS];
-  int dist[MAX_VALVES][MAX_VALVES];
+  int positionValve[16 + 1];
+  int relevantValve[16];
+  int relevantFlow[16];
+  int relevantPosition[16];
+  int dist[64][64];
   uint16_t *memo;
 } Solver;
 
-static int search(Solver *solver, int position, int time, int mask) {
+int search(Solver *solver, int position, int time, int mask) {
   size_t index =
       (((size_t)time * solver->positionCount + position) * solver->maskCount) +
       mask;
@@ -160,48 +114,39 @@ static int search(Solver *solver, int position, int time, int mask) {
 }
 
 int main(void) {
-  Valve valves[MAX_VALVES];
-  int valvesSize = 0;
-  int start = get_valves(valves, &valvesSize);
+  int size = 0;
+  int start = 0;
+  int connections[64][8];
+  int flows[64];
+  parse(&size, &start, connections, flows);
 
-  static int dist[MAX_VALVES][MAX_VALVES];
-  floyd_warshall(valvesSize, dist, valves);
+  int dist[64][64];
+  floyd_warshall(size, dist, connections);
 
   Solver solver;
-  memset(&solver, 0, sizeof(solver));
   memcpy(solver.dist, dist, sizeof(dist));
 
-  int startInRelevant = 0;
-
-  for (int i = 0; i < valvesSize; ++i) {
-    if (valves[i].flow > 0) {
-      if (i == start) {
-        startInRelevant = 1;
-      }
-      solver.relevantValve[solver.relevantCount] = i;
-      solver.relevantFlow[solver.relevantCount] = valves[i].flow;
-      ++solver.relevantCount;
+  for (int i = 0; i < size; ++i) {
+    if (flows[i] == 0) {
+      continue;
     }
+
+    solver.relevantValve[solver.relevantCount] = i;
+    solver.relevantFlow[solver.relevantCount] = flows[i];
+    solver.relevantCount += 1;
   }
 
-  solver.positionCount = solver.relevantCount + (startInRelevant ? 0 : 1);
-  if (!startInRelevant) {
-    solver.positionValve[0] = start;
-  }
+  solver.positionCount = solver.relevantCount;
+  solver.positionValve[0] = start;
 
   for (int i = 0; i < solver.relevantCount; ++i) {
-    int position = i + (startInRelevant ? 0 : 1);
-    solver.relevantPosition[i] = position;
-    solver.positionValve[position] = solver.relevantValve[i];
+    solver.relevantPosition[i] = i + 1;
+    solver.positionValve[i + 1] = solver.relevantValve[i];
   }
 
   solver.maskCount = 1 << solver.relevantCount;
   size_t memoSize = (size_t)31 * solver.positionCount * solver.maskCount;
   solver.memo = malloc(memoSize * sizeof(*solver.memo));
-  if (solver.memo == NULL) {
-    fprintf(stderr, "out of memory\n");
-    return 1;
-  }
   memset(solver.memo, 0xFF, memoSize * sizeof(*solver.memo));
 
   int startPosition = 0;
@@ -215,5 +160,4 @@ int main(void) {
   printf("%d\n", search(&solver, startPosition, 30, 0));
 
   free(solver.memo);
-  return 0;
 }
