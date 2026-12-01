@@ -14,7 +14,6 @@ void parse_frequencies(int frequencies[MAX]) {
           (line[0] - '0') * 100 + (line[1] - '0') * 10 + (line[2] - '0');
       frequencies[i] += 1;
     }
-
   } else {
     char line[4];
     while (fgets(line, sizeof(line), stdin)) {
